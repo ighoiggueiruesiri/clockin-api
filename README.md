@@ -43,13 +43,13 @@ PHP 8.1+ · Laravel 10 · Laravel Sanctum · MySQL · GD (image processing) · O
 
 ```bash
 composer install
-cp .env.example .env          # set DB_DATABASE, DB_USERNAME, DB_PASSWORD
+cp .env.example .env          # set DB_* and SEED_ADMIN_PASSWORD
 php artisan key:generate
-php artisan migrate --seed    # creates an admin (admin) and sample staff accounts
+php artisan migrate --seed    # creates the first admin from your .env
 php artisan serve
 ```
 
-The seeder's default passwords are for local development only. Change them before deploying.
+No credentials live in the code. The seeder reads `SEED_ADMIN_STAFF_ID` and `SEED_ADMIN_PASSWORD` from `.env`; in the local environment it also creates three demo staff accounts using `SEED_STAFF_PASSWORD`.
 
 ## Data model
 
