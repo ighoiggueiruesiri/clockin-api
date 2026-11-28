@@ -1,66 +1,61 @@
-<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
+# ClockIn API
 
-<p align="center">
-<a href="https://github.com/laravel/framework/actions"><img src="https://github.com/laravel/framework/workflows/tests/badge.svg" alt="Build Status"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/dt/laravel/framework" alt="Total Downloads"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/v/laravel/framework" alt="Latest Stable Version"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/l/laravel/framework" alt="License"></a>
-</p>
+Staff attendance backend built for **Univasa**. Employees clock in and out from their phone; every record is verified with **GPS coordinates, a reverse-geocoded address and a selfie**, so attendance can't be faked by a colleague or from home.
 
-## About Laravel
+The web client lives in [clockin-app](https://github.com/ighoiggueiruesiri/clockin-app).
 
-Laravel is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable and creative experience to be truly fulfilling. Laravel takes the pain out of development by easing common tasks used in many web projects, such as:
+## What it does
 
-- [Simple, fast routing engine](https://laravel.com/docs/routing).
-- [Powerful dependency injection container](https://laravel.com/docs/container).
-- Multiple back-ends for [session](https://laravel.com/docs/session) and [cache](https://laravel.com/docs/cache) storage.
-- Expressive, intuitive [database ORM](https://laravel.com/docs/eloquent).
-- Database agnostic [schema migrations](https://laravel.com/docs/migrations).
-- [Robust background job processing](https://laravel.com/docs/queues).
-- [Real-time event broadcasting](https://laravel.com/docs/broadcasting).
+- **Staff ID login** with token auth (Laravel Sanctum). Staff sign in with a staff ID, not an email.
+- **Clock in / clock out** with latitude, longitude and a base64 selfie captured in the browser.
+- **Photo checks** before anything is saved: real image, allowed type (JPEG/PNG/WebP), under 5 MB. Photos are resized to 800 px and re-encoded as JPEG, so a ~1 MB webcam capture is stored at well under 100 KB.
+- **Address lookup** from coordinates via OpenStreetMap Nominatim, with a 3-second timeout. If the geocoder is slow or down, the clock-in still succeeds and the failure is logged.
+- **Admin reports**: paginated attendance list, filter by staff ID and date, and secure photo viewing.
 
-Laravel is accessible, powerful, and provides tools required for large, robust applications.
+## Engineering decisions worth a look
 
-## Learning Laravel
+| Problem | How it's handled |
+|---|---|
+| Double-tap creates two clock-ins | The insert runs in a DB transaction that locks the user's row (`lockForUpdate`), so concurrent requests are serialized and the second one is rejected with `409` |
+| Wasted work on invalid requests | A fast, non-locking rule check runs first; the photo processing and network call only happen if the request can succeed |
+| Slow network call holding a lock | Geocoding runs *before* the transaction, never inside it |
+| Orphaned photos | If a request loses the race, its saved photo is deleted |
+| Night shifts | Clock-in/out rules use the open shift, not the calendar date, so shifts can cross midnight. A clock-in older than 16 hours is treated as abandoned |
+| Shared hosting without `storage:link` | Photos are streamed through an authenticated route instead of a public symlink, with a strict filename pattern to block path traversal |
 
-Laravel has the most extensive and thorough [documentation](https://laravel.com/docs) and video tutorial library of all modern web application frameworks, making it a breeze to get started with the framework.
+## API
 
-You may also try the [Laravel Bootcamp](https://bootcamp.laravel.com), where you will be guided through building a modern Laravel application from scratch.
+All routes are prefixed with `/api`. Everything except login needs `Authorization: Bearer <token>`.
 
-If you don't feel like reading, [Laracasts](https://laracasts.com) can help. Laracasts contains thousands of video tutorials on a range of topics including Laravel, modern PHP, unit testing, and JavaScript. Boost your skills by digging into our comprehensive video library.
+| Method | Route | Who | Purpose |
+|---|---|---|---|
+| `POST` | `/login` | anyone | `{ staff_id, password }` → token + user |
+| `POST` | `/attendance` | staff | `{ type: clock_in \| clock_out, latitude, longitude, photo }` |
+| `GET` | `/attendance/status` | staff | Am I clocked in, and since when? |
+| `GET` | `/attendance` | admin | Paginated records. Query: `staff_id`, `date`, `per_page` (1–100) |
+| `GET` | `/attendance/photo/{filename}` | admin | Stream a stored selfie |
 
-## Laravel Sponsors
+## Stack
 
-We would like to extend our thanks to the following sponsors for funding Laravel development. If you are interested in becoming a sponsor, please visit the [Laravel Partners program](https://partners.laravel.com).
+PHP 8.1+ · Laravel 10 · Laravel Sanctum · MySQL · GD (image processing) · OpenStreetMap Nominatim
 
-### Premium Partners
+## Run it locally
 
-- **[Vehikl](https://vehikl.com/)**
-- **[Tighten Co.](https://tighten.co)**
-- **[WebReinvent](https://webreinvent.com/)**
-- **[Kirschbaum Development Group](https://kirschbaumdevelopment.com)**
-- **[64 Robots](https://64robots.com)**
-- **[Curotec](https://www.curotec.com/services/technologies/laravel/)**
-- **[Cyber-Duck](https://cyber-duck.co.uk)**
-- **[DevSquad](https://devsquad.com/hire-laravel-developers)**
-- **[Jump24](https://jump24.co.uk)**
-- **[Redberry](https://redberry.international/laravel/)**
-- **[Active Logic](https://activelogic.com)**
-- **[byte5](https://byte5.de)**
-- **[OP.GG](https://op.gg)**
+```bash
+composer install
+cp .env.example .env          # set DB_DATABASE, DB_USERNAME, DB_PASSWORD
+php artisan key:generate
+php artisan migrate --seed    # creates an admin (admin) and sample staff accounts
+php artisan serve
+```
 
-## Contributing
+The seeder's default passwords are for local development only. Change them before deploying.
 
-Thank you for considering contributing to the Laravel framework! The contribution guide can be found in the [Laravel documentation](https://laravel.com/docs/contributions).
+## Data model
 
-## Code of Conduct
+- `users`: `name`, `staff_id` (unique), `password`, `is_admin`
+- `attendances`: `user_id`, `type`, `latitude`, `longitude`, `address`, `photo_path`, `date` (Africa/Lagos), timestamps
 
-In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
+---
 
-## Security Vulnerabilities
-
-If you discover a security vulnerability within Laravel, please send an e-mail to Taylor Otwell via [taylor@laravel.com](mailto:taylor@laravel.com). All security vulnerabilities will be promptly addressed.
-
-## License
-
-The Laravel framework is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+Built by [Iruesiri Igho-Iggue](https://github.com/ighoiggueiruesiri) · [Portfolio](https://www.resourcexity.com/portfolio)
